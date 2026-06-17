@@ -1,0 +1,873 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LightNet 推理引擎架构图</title>
+<style>
+:root {
+  --bg: #0f1117;
+  --card: #161922;
+  --border: #252836;
+  --text: #c9d1d9;
+  --text-dim: #6e7681;
+  --accent: #5c8dff;
+  --accent2: #3fb950;
+  --accent3: #d29922;
+  --accent4: #f78166;
+  --accent5: #a371f7;
+  --accent6: #79c0ff;
+  --pc: #5c8dff;
+  --ln: #3fb950;
+  --rt: #f78166;
+  --npu: #a371f7;
+  --cpu: #d29922;
+}
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  line-height: 1.5;
+  min-height: 100vh;
+}
+
+header {
+  background: var(--card);
+  border-bottom: 1px solid var(--border);
+  padding: 20px 32px;
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.logo {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.logo svg { width: 28px; height: 28px; }
+.logo h1 { font-size: 1.25rem; font-weight: 700; letter-spacing: -0.02em; }
+.logo span { color: var(--text-dim); font-size: 0.8rem; }
+
+.nav-tabs {
+  display: flex;
+  gap: 4px;
+  background: var(--bg);
+  border-radius: 8px;
+  padding: 3px;
+}
+.nav-tabs button {
+  background: transparent;
+  border: none;
+  color: var(--text-dim);
+  padding: 6px 14px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 0.8rem;
+  font-weight: 500;
+  transition: all .15s;
+}
+.nav-tabs button:hover { color: var(--text); }
+.nav-tabs button.active {
+  background: var(--card);
+  color: var(--text);
+  box-shadow: 0 1px 3px rgba(0,0,0,.3);
+}
+
+main { padding: 32px; max-width: 1200px; margin: 0 auto; }
+
+.panel { display: none; }
+.panel.active { display: block; }
+
+/* Pipeline Overview */
+.pipeline {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  padding: 24px 0;
+  flex-wrap: wrap;
+}
+
+.stage {
+  text-align: center;
+  padding: 20px 24px;
+  border-radius: 12px;
+  min-width: 120px;
+  position: relative;
+}
+.stage h3 { font-size: 0.85rem; margin-bottom: 4px; }
+.stage .icon { font-size: 2rem; margin-bottom: 6px; }
+.stage .sub { font-size: 0.7rem; color: var(--text-dim); }
+
+.stage-pc  { background: rgba(92,141,255,0.1); border: 1px solid rgba(92,141,255,0.25); }
+.stage-pc h3 { color: var(--pc); }
+.stage-ln  { background: rgba(63,185,80,0.1); border: 1px solid rgba(63,185,80,0.25); }
+.stage-ln h3 { color: var(--ln); }
+.stage-rt  { background: rgba(247,129,102,0.1); border: 1px solid rgba(247,129,102,0.25); }
+.stage-rt h3 { color: var(--rt); }
+.stage-out { background: rgba(163,113,247,0.1); border: 1px solid rgba(163,113,247,0.25); }
+.stage-out h3 { color: var(--accent5); }
+
+.arrow {
+  font-size: 1.5rem;
+  color: var(--text-dim);
+  margin: 0 8px;
+  flex-shrink: 0;
+}
+
+/* Card Grid */
+.card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  gap: 16px;
+  margin-top: 16px;
+}
+
+.card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 20px;
+  transition: border-color .2s;
+}
+.card:hover { border-color: var(--accent); }
+
+.card h3 {
+  font-size: 0.9rem;
+  font-weight: 600;
+  margin-bottom: 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.card h3 .dot {
+  width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex-shrink: 0;
+}
+
+.file-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.file-list li {
+  font-size: 0.78rem;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 3px 0;
+}
+.file-list .fname {
+  font-family: "SF Mono", "Fira Code", monospace;
+  font-size: 0.73rem;
+  color: var(--accent6);
+  min-width: 0;
+  white-space: nowrap;
+}
+.file-list .fdesc {
+  color: var(--text-dim);
+  font-size: 0.72rem;
+}
+
+/* Section header */
+.section-hdr {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 32px 0 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+.section-hdr h2 {
+  font-size: 1.1rem;
+  font-weight: 600;
+}
+.section-hdr .badge {
+  font-size: 0.7rem;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-weight: 500;
+}
+.badge-pc  { background: rgba(92,141,255,0.15); color: var(--pc); }
+.badge-rt  { background: rgba(247,129,102,0.15); color: var(--rt); }
+.badge-npu { background: rgba(163,113,247,0.15); color: var(--npu); }
+.badge-cpu { background: rgba(210,153,34,0.15); color: var(--cpu); }
+
+/* Data flow diagram */
+.flow-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 0;
+  padding: 20px 0;
+  overflow-x: auto;
+}
+
+.flow-box {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px 16px;
+  text-align: center;
+  min-width: 100px;
+  flex-shrink: 0;
+}
+.flow-box .label { font-size: 0.7rem; color: var(--text-dim); margin-bottom: 2px; }
+.flow-box .value { font-family: "SF Mono", "Fira Code", monospace; font-size: 0.75rem; }
+.flow-arrow {
+  color: var(--text-dim);
+  font-size: 1.2rem;
+  padding: 12px 4px 0;
+  flex-shrink: 0;
+}
+
+/* Size info */
+.struct-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.78rem;
+}
+.struct-table th {
+  text-align: left;
+  color: var(--text-dim);
+  font-weight: 500;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+}
+.struct-table td {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+}
+.struct-table .name { font-family: "SF Mono", "Fira Code", monospace; color: var(--accent6); }
+.struct-table .size { text-align: right; color: var(--accent2); font-weight: 600; }
+
+/* Two column layout */
+.two-col {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 24px;
+}
+@media (max-width: 800px) { .two-col { grid-template-columns: 1fr; } }
+
+/* Legend */
+.legend {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+.legend-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.75rem;
+  color: var(--text-dim);
+}
+.legend-dot {
+  width: 10px; height: 10px; border-radius: 3px;
+}
+
+/* Pass list */
+.pass-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.pass-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  background: rgba(92,141,255,0.05);
+  border-radius: 6px;
+  font-size: 0.78rem;
+}
+.pass-item .pass-name {
+  font-family: "SF Mono", "Fira Code", monospace;
+  color: var(--accent6);
+  min-width: 160px;
+}
+.pass-item .pass-desc { color: var(--text-dim); font-size: 0.72rem; }
+.pass-item .status {
+  margin-left: auto;
+  font-size: 0.65rem;
+  padding: 2px 6px;
+  border-radius: 3px;
+}
+.status-done { background: rgba(63,185,80,0.15); color: var(--accent2); }
+.status-wip  { background: rgba(210,153,34,0.15); color: var(--accent3); }
+
+footer {
+  text-align: center;
+  padding: 32px;
+  color: var(--text-dim);
+  font-size: 0.75rem;
+  border-top: 1px solid var(--border);
+  margin-top: 32px;
+}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">
+    <svg viewBox="0 0 28 28" fill="none"><rect x="2" y="2" width="24" height="24" rx="6" stroke="#5c8dff" stroke-width="2"/><path d="M8 14 L13 19 L20 9" stroke="#3fb950" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <div>
+      <h1>LightNet 推理引擎</h1>
+      <span>v2.5 &mdash; PC编译 + NPU编译器 + 嵌入式运行时</span>
+    </div>
+  </div>
+  <div class="nav-tabs">
+    <button class="active" onclick="switchTab('overview')">总览</button>
+    <button onclick="switchTab('pc')">PC 编译器</button>
+    <button onclick="switchTab('runtime')">嵌入式运行时</button>
+    <button onclick="switchTab('binary')">.ln 二进制格式</button>
+    <button onclick="switchTab('structs')">数据结构</button>
+  </div>
+</header>
+
+<main>
+
+<!-- ========== TAB: OVERVIEW ========== -->
+<div class="panel active" id="tab-overview">
+
+  <div class="pipeline">
+    <div class="stage stage-pc">
+      <div class="icon">&#x1F4E5;</div>
+      <h3>ONNX 模型</h3>
+      <div class="sub">kernel/pc/tools/onnx_to_ln.py</div>
+    </div>
+    <div class="arrow">&rarr;</div>
+    <div class="stage stage-pc">
+      <div class="icon">&#x2699;</div>
+      <h3>PC 编译器</h3>
+      <div class="sub">图IR + Shape推断 + Pass优化 + Codegen</div>
+    </div>
+    <div class="arrow">&rarr;</div>
+    <div class="stage stage-ln">
+      <div class="icon">&#x1F4BE;</div>
+      <h3>.ln 二进制</h3>
+      <div class="sub">自包含、64B对齐、单文件部署</div>
+    </div>
+    <div class="arrow">&rarr;</div>
+    <div class="stage stage-rt">
+      <div class="icon">&#x1F3AE;</div>
+      <h3>嵌入式运行时</h3>
+      <div class="sub">src/ln_runtime.c · 纯C99 · &lt;4KB ROM</div>
+    </div>
+    <div class="arrow">&rarr;</div>
+    <div class="stage stage-out">
+      <div class="icon">&#x2714;</div>
+      <h3>推理输出</h3>
+      <div class="sub">CPU / NPU 异构执行</div>
+    </div>
+  </div>
+
+  <div class="two-col">
+    <div>
+      <div class="section-hdr"><h2>PC 编译端</h2><span class="badge badge-pc">kernel/pc/</span></div>
+      <div class="card-grid" style="grid-template-columns: 1fr;">
+        <div class="card">
+          <h3><span class="dot" style="background:var(--pc)"></span> 编译器管线</h3>
+          <div class="pass-list">
+            <div class="pass-item"><span class="pass-name">ln_graph.c</span><span class="pass-desc">计算图 IR（构建/拓扑排序/修改）</span></div>
+            <div class="pass-item"><span class="pass-name">ln_shape_infer.c</span><span class="pass-desc">形状推断（20+ 算子类型分派）</span></div>
+            <div class="pass-item"><span class="pass-name">ln_pass.c</span><span class="pass-desc">Pass 引擎 + 5个内置优化Pass</span></div>
+            <div class="pass-item"><span class="pass-name">ln_pass_device_assign.c</span><span class="pass-desc">设备分配（DTS → mem_space）</span></div>
+            <div class="pass-item"><span class="pass-name">ln_pass_memory_reuse.c</span><span class="pass-desc">内存复用（TF Lite arena planner）</span></div>
+            <div class="pass-item"><span class="pass-name">ln_pass.c (compile_npu_blobs)</span><span class="pass-desc">NPU子图编译（调compiler框架）</span></div>
+            <div class="pass-item"><span class="pass-name">ln_pattern.c</span><span class="pass-desc">模式匹配 + 融合规则</span></div>
+            <div class="pass-item"><span class="pass-name">ln_codegen.c</span><span class="pass-desc">IR → .ln 二进制（12步序列化）</span></div>
+            <div class="pass-item"><span class="pass-name">ln_dts.c</span><span class="pass-desc">设备树解析（仿 Zephyr）</span></div>
+          </div>
+        </div>
+        <div class="card">
+          <h3><span class="dot" style="background:var(--pc)"></span> Python 工具链</h3>
+          <div class="pass-list">
+            <div class="pass-item"><span class="pass-name">onnx_to_ln.py</span><span class="pass-desc">ONNX模型 → .ln 转换</span></div>
+            <div class="pass-item"><span class="pass-name">ln_format.py</span><span class="pass-desc">.ln 二进制格式读写库</span></div>
+            <div class="pass-item"><span class="pass-name">dts_parser.py</span><span class="pass-desc">.dts 设备树 → ln_dts_gen.h</span></div>
+            <div class="pass-item"><span class="pass-name">lightnet.py</span><span class="pass-desc">CLI 入口（compile/dts/skeleton）</span></div>
+          </div>
+        </div>
+        <div class="card">
+          <h3><span class="dot" style="background:var(--npu)"></span> NPU 编译器框架</h3>
+          <div class="pass-list">
+            <div class="pass-item"><span class="pass-name">compiler/include/ln_compiler_npu.h</span><span class="pass-desc">编译器 vtable + 注册 API</span></div>
+            <div class="pass-item"><span class="pass-name">compiler/src/ln_compiler_npu_framework.c</span><span class="pass-desc">注册表 + 子图提取 + 图重写</span></div>
+            <div class="pass-item"><span class="pass-name">compiler/vendors/arm/</span><span class="pass-desc">Arm Ethos-U Vela stub</span></div>
+            <div class="pass-item"><span class="pass-name">compiler/vendors/st/</span><span class="pass-desc">STM32CubeAI stub</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <div class="section-hdr"><h2>嵌入式端</h2><span class="badge badge-rt">src/ + kernels/</span></div>
+      <div class="card-grid" style="grid-template-columns: 1fr;">
+        <div class="card">
+          <h3><span class="dot" style="background:var(--rt)"></span> 运行时引擎</h3>
+          <div class="pass-list">
+            <div class="pass-item"><span class="pass-name">ln_runtime.c</span><span class="pass-desc">引擎主循环（init/prepare/run/done）</span></div>
+            <div class="pass-item"><span class="pass-name">ln_memory.c</span><span class="pass-desc">Arena 内存池管理器</span></div>
+            <div class="pass-item"><span class="pass-name">ln_npu_hal.c</span><span class="pass-desc">NPU HAL 驱动注册表</span></div>
+          </div>
+        </div>
+        <div class="card">
+          <h3><span class="dot" style="background:var(--cpu)"></span> CPU Kernels <span style="font-size:0.7rem;color:var(--text-dim)">25+ 算子</span></h3>
+          <div class="pass-list">
+            <div class="pass-item"><span class="pass-name">conv2d.c / conv2d_int8.c</span><span class="pass-desc">卷积（FP32 + INT8）</span></div>
+            <div class="pass-item"><span class="pass-name">fully_connected.c / fc_int8.c</span><span class="pass-desc">全连接（FP32 + INT8）</span></div>
+            <div class="pass-item"><span class="pass-name">activation.c</span><span class="pass-desc">ReLU/ReLU6/Tanh/Sigmoid/LeakyReLU</span></div>
+            <div class="pass-item"><span class="pass-name">pool2d.c · softmax.c · matmul.c</span><span class="pass-desc">池化 · Softmax · 矩阵乘法</span></div>
+            <div class="pass-item"><span class="pass-name">elementwise.c · concat.c · pad.c</span><span class="pass-desc">逐元素 · 拼接 · 填充</span></div>
+            <div class="pass-item"><span class="pass-name">ln_backend_cmsis.h</span><span class="pass-desc">ARM CMSIS-NN 加速后端（可选）</span></div>
+          </div>
+        </div>
+        <div class="card">
+          <h3><span class="dot" style="background:var(--npu)"></span> NPU HAL 框架</h3>
+          <div class="pass-list">
+            <div class="pass-item"><span class="pass-name">hal/include/ln_hal_npu.h</span><span class="pass-desc">上层 API + driver vtable（唯一对外头文件）</span></div>
+            <div class="pass-item"><span class="pass-name">hal/src/ln_hal_npu_framework.c</span><span class="pass-desc">注册表 + compatible 匹配 + dispatch</span></div>
+            <div class="pass-item"><span class="pass-name">hal/vendors/arm/</span><span class="pass-desc">Arm Ethos-U 实现（ln_hal_npu_ethosu.c）</span></div>
+            <div class="pass-item"><span class="pass-name">hal/vendors/st/</span><span class="pass-desc">STM32CubeAI 模板（ln_hal_npu_stm32ai.c）</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ========== TAB: PC COMPILER ========== -->
+<div class="panel" id="tab-pc">
+  <div class="section-hdr"><h2>PC 编译器 Pass 管线</h2><span class="badge badge-pc">kernel/pc/src/</span></div>
+
+  <div class="flow-row">
+    <div class="flow-box" style="border-color:var(--pc)"><div class="label">ONNX</div><div class="value">onnx_to_ln.py</div></div>
+    <div class="flow-arrow">&rarr;</div>
+    <div class="flow-box"><div class="label">图构建</div><div class="value">ln_graph.c</div></div>
+    <div class="flow-arrow">&rarr;</div>
+    <div class="flow-box"><div class="label">Shape推断</div><div class="value">ln_shape_infer.c</div></div>
+    <div class="flow-arrow">&rarr;</div>
+    <div class="flow-box"><div class="label">Pass优化</div><div class="value">ln_pass.c</div></div>
+    <div class="flow-arrow">&rarr;</div>
+    <div class="flow-box"><div class="label">设备分配</div><div class="value">device_assign</div></div>
+    <div class="flow-arrow">&rarr;</div>
+    <div class="flow-box" style="border-color:var(--npu)"><div class="label">NPU编译</div><div class="value">compile_npu_blobs</div></div>
+    <div class="flow-arrow">&rarr;</div>
+    <div class="flow-box"><div class="label">内存复用</div><div class="value">memory_reuse</div></div>
+    <div class="flow-arrow">&rarr;</div>
+    <div class="flow-box"><div class="label">模式匹配</div><div class="value">ln_pattern.c</div></div>
+    <div class="flow-arrow">&rarr;</div>
+    <div class="flow-box" style="border-color:var(--ln)"><div class="label">Codegen</div><div class="value">.ln 二进制</div></div>
+  </div>
+
+  <div class="two-col">
+    <div>
+      <div class="section-hdr"><h2>8 个内置 Pass</h2><span class="badge badge-pc">ln_pass.c</span></div>
+      <div class="card">
+        <div class="pass-list">
+          <div class="pass-item"><span class="pass-name">fold_constants</span><span class="pass-desc">常量折叠（Conv+BN权重预计算）</span><span class="status status-wip">WIP</span></div>
+          <div class="pass-item"><span class="pass-name">fuse_conv_bn</span><span class="pass-desc">Conv + BatchNorm 参数级数学融合</span><span class="status status-done">DONE</span></div>
+          <div class="pass-item"><span class="pass-name">eliminate_dead_code</span><span class="pass-desc">死代码消除（BFS标记 + 数组压缩）</span><span class="status status-done">DONE</span></div>
+          <div class="pass-item"><span class="pass-name">propagate_quantization</span><span class="pass-desc">量化传播（INT8感知）</span><span class="status status-wip">WIP</span></div>
+          <div class="pass-item"><span class="pass-name">reorder_nodes</span><span class="pass-desc">节点重排序（重跑拓扑排序）</span><span class="status status-done">DONE</span></div>
+          <div class="pass-item"><span class="pass-name">assign_devices</span><span class="pass-desc">设备分配（DTS能力表映射）</span><span class="status status-done">DONE</span></div>
+          <div class="pass-item"><span class="pass-name">compile_npu_blobs</span><span class="pass-desc">NPU子图编译（提取→编译→blob→重写）</span><span class="status status-done">DONE</span></div>
+          <div class="pass-item"><span class="pass-name">memory_reuse</span><span class="pass-desc">内存复用（liveness+bump allocator）</span><span class="status status-done">DONE</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <div class="section-hdr"><h2>Codegen 12步序列化</h2><span class="badge badge-pc">ln_codegen.c</span></div>
+      <div class="card">
+        <div class="pass-list">
+          <div class="pass-item"><span class="pass-name" style="color:var(--accent2)">①</span><span class="pass-desc">计算各段大小</span></div>
+          <div class="pass-item"><span class="pass-name" style="color:var(--accent2)">②</span><span class="pass-desc">分配输出缓冲区</span></div>
+          <div class="pass-item"><span class="pass-name" style="color:var(--accent2)">③</span><span class="pass-desc">计算各段偏移量（64B对齐）</span></div>
+          <div class="pass-item"><span class="pass-name" style="color:var(--pc)">④</span><span class="pass-desc">写入 Header（80B）</span></div>
+          <div class="pass-item"><span class="pass-name" style="color:var(--pc)">⑤</span><span class="pass-desc">写入 op_steps[]（ln_op_step_t）</span></div>
+          <div class="pass-item"><span class="pass-name" style="color:var(--pc)">⑥</span><span class="pass-desc">写入 tensor_descs[]（ln_tensor_desc_t）</span></div>
+          <div class="pass-item"><span class="pass-name" style="color:var(--d29922)">⑦</span><span class="pass-desc">写入 params_blob</span></div>
+          <div class="pass-item"><span class="pass-name" style="color:var(--d29922)">⑧</span><span class="pass-desc">写入 custom_names_blob</span></div>
+          <div class="pass-item"><span class="pass-name" style="color:var(--d29922)">⑨</span><span class="pass-desc">写入 const_blob（权重/偏置数据）</span></div>
+          <div class="pass-item"><span class="pass-name" style="color:var(--npu)">⑩</span><span class="pass-desc">写入 plan_blob（plan_offsets[uint32]）</span></div>
+          <div class="pass-item"><span class="pass-name" style="color:var(--npu)">⑪</span><span class="pass-desc">写入 device_table（ln_device_info_t[]）</span></div>
+          <div class="pass-item"><span class="pass-name" style="color:var(--accent5)">⑫</span><span class="pass-desc">写入 npu_blobs（entries + blob data）</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="section-hdr" style="margin-top:24px;"><h2>NPU 编译器抽象层</h2><span class="badge badge-npu">compiler/</span></div>
+  <div class="card-grid">
+    <div class="card">
+      <h3><span class="dot" style="background:var(--npu)"></span> 框架层</h3>
+      <ul class="file-list">
+        <li><span class="fname">compiler/include/ln_compiler_npu.h</span><span class="fdesc">API + vtable + 注册表（唯一对外头文件）</span></li>
+        <li><span class="fname">compiler/src/ln_compiler_npu_framework.c</span><span class="fdesc">注册表 + compatible 匹配 + 子图提取 + 图重写</span></li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3><span class="dot" style="background:var(--npu)"></span> 厂商实现（vendor stubs）</h3>
+      <ul class="file-list">
+        <li><span class="fname">compiler/vendors/arm/ln_compiler_npu_ethosu.c</span><span class="fdesc">Arm Ethos-U55 · compatible: "arm,ethos-u55"</span></li>
+        <li><span class="fname">compiler/vendors/st/ln_compiler_npu_stm32ai.c</span><span class="fdesc">STM32CubeAI · compatible: "st,stm32ai"</span></li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3><span class="dot" style="background:var(--npu)"></span> 5 阶段编译流程</h3>
+      <div class="pass-list">
+        <div class="pass-item"><span class="pass-name" style="color:var(--accent2)">① 扫描</span><span class="pass-desc">遍历图，按设备ID分组NPU节点</span></div>
+        <div class="pass-item"><span class="pass-name" style="color:var(--accent2)">② 匹配</span><span class="pass-desc">stcmp(device.compatible, compiler.compatible)</span></div>
+        <div class="pass-item"><span class="pass-name" style="color:var(--pc)">③ 编译</span><span class="pass-desc">compiler->compile(subgraph) → vendor blob</span></div>
+        <div class="pass-item"><span class="pass-name" style="color:var(--pc)">④ 存储</span><span class="pass-desc">blob 存入 graph->npu_blobs[]</span></div>
+        <div class="pass-item"><span class="pass-name" style="color:var(--accent3)">⑤ 重写</span><span class="pass-desc">NPU节点→OP_NPU_DELEGATE + 旧节点→OP_NOP</span></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ========== TAB: RUNTIME ========== -->
+<div class="panel" id="tab-runtime">
+  <div class="section-hdr"><h2>嵌入式运行时执行流程</h2><span class="badge badge-rt">src/</span></div>
+
+  <div class="flow-row">
+    <div class="flow-box" style="border-color:var(--rt)"><div class="label">① init</div><div class="value">解析 .ln header<br>定位各段指针</div></div>
+    <div class="flow-arrow">&rarr;</div>
+    <div class="flow-box" style="border-color:var(--rt)"><div class="label">② set_arena</div><div class="value">绑定用户<br>内存池</div></div>
+    <div class="flow-arrow">&rarr;</div>
+    <div class="flow-box" style="border-color:var(--rt)"><div class="label">③ prepare</div><div class="value">校验设备表<br>HAL初始化<br>内存规划<br>插入MemCopy</div></div>
+    <div class="flow-arrow">&rarr;</div>
+    <div class="flow-box" style="border-color:var(--accent2)"><div class="label">④ run</div><div class="value">遍历 plan[]<br>查 kernel_table<br>执行每个 step</div></div>
+    <div class="flow-arrow">&rarr;</div>
+    <div class="flow-box" style="border-color:var(--text-dim)"><div class="label">⑤ done</div><div class="value">释放资源<br>HAL shutdown</div></div>
+  </div>
+
+  <div class="two-col">
+    <div>
+      <div class="section-hdr"><h2>Run 循环调度逻辑</h2></div>
+      <div class="card">
+        <div class="pass-list">
+          <div class="pass-item"><span class="pass-name" style="color:var(--accent2)">OP_NPU_DELEGATE</span><span class="pass-desc">→ hal_find_by_blob → load_blob → invoke</span></div>
+          <div class="pass-item"><span class="pass-name" style="color:var(--accent3)">OP_CUSTOM</span><span class="pass-desc">→ 查 custom_kernels 表 → 调用</span></div>
+          <div class="pass-item"><span class="pass-name" style="color:var(--pc)">内置算子</span><span class="pass-desc">→ kernel_table[opcode] → 调用</span></div>
+        </div>
+      </div>
+      <div class="section-hdr"><h2>内存规划策略</h2></div>
+      <div class="card">
+        <div class="pass-list">
+          <div class="pass-item"><span class="pass-name">预计算模式</span><span class="pass-desc">PC端已计算 plan_offsets → 直接使用</span></div>
+          <div class="pass-item"><span class="pass-name">回退模式</span><span class="pass-desc">sequential bump allocator（在线分配）</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <div class="section-hdr"><h2>NPU HAL 解耦框架</h2><span class="badge badge-npu">ln_npu_hal.h</span></div>
+      <div class="card">
+        <h3><span class="dot" style="background:var(--npu)"></span> vtable 接口</h3>
+        <table class="struct-table">
+          <tr><th>操作</th><th>签名</th></tr>
+          <tr><td class="name">init</td><td>ln_status_t (*init)(void* ctx)</td></tr>
+          <tr><td class="name">load_blob</td><td>ln_status_t (*load_blob)(void* ctx, data, size)</td></tr>
+          <tr><td class="name">invoke</td><td>ln_status_t (*invoke)(void* ctx, inputs[], outputs[])</td></tr>
+          <tr><td class="name">unload</td><td>void (*unload)(void* ctx)</td></tr>
+        </table>
+      </div>
+      <div class="card" style="margin-top:12px;">
+        <h3><span class="dot" style="background:var(--npu)"></span> HAL 框架分层 + NPU Delegate 调用链</h3>
+        <table class="struct-table">
+          <tr><th>阶段</th><th>调用</th><th>职责</th></tr>
+          <tr><td class="name">1. 注册</td><td>ln_hal_npu_register_drivers()</td><td>应用层注册厂家驱动实例（非 const，.initialized 可变）</td></tr>
+          <tr><td class="name">2. 初始化</td><td>ln_hal_npu_init_all(devices)</td><td>遍历 device_table，为 DEVICE_NPU 设备匹配驱动并调用 init()</td></tr>
+          <tr><td class="name">3. 匹配</td><td>ln_hal_npu_find_by_blob(blob_idx)</td><td>stcmp(blob.npu_compatible, driver.compatible) 驱动查找</td></tr>
+          <tr><td class="name">4. 数据</td><td>ln_get_npu_blob_data(blob_idx)</td><td>由 runtime 从 .ln 独立获取 blob 数据指针（XIP from Flash）</td></tr>
+          <tr><td class="name">5. 加载</td><td>driver-&gt;api-&gt;load_blob()</td><td>将 blob 写入 NPU 寄存器（幂等，跳过重复加载）</td></tr>
+          <tr><td class="name">6. 执行</td><td>driver-&gt;api-&gt;invoke()</td><td>启动 NPU 推理，等待完成</td></tr>
+          <tr><td class="name">7. 卸载</td><td>ln_hal_npu_shutdown_all()</td><td>done 时逆序卸载所有驱动</td></tr>
+        </table>
+      </div>
+      <div class="card" style="margin-top:12px;">
+        <h3><span class="dot" style="background:var(--npu)"></span> PC 端编译流程（compile_npu_blobs Pass）</h3>
+        <table class="struct-table">
+          <tr><th>阶段</th><th>调用</th><th>职责</th></tr>
+          <tr><td class="name">1. 识别</td><td>扫描 target_device==DEVICE_NPU</td><td>收集所有 NPU 节点</td></tr>
+          <tr><td class="name">2. 匹配</td><td>ln_npu_compiler_find(compat)</td><td>compatible 匹配厂家编译器</td></tr>
+          <tr><td class="name">3. 编译</td><td>compiler-&gt;compile(subgraph)</td><td>调用外部工具链（如 ethos-u-vela）生成 blob</td></tr>
+          <tr><td class="name">4. 存储</td><td>ln_graph_add_npu_blob()</td><td>blob 存入 graph-&gt;npu_blobs</td></tr>
+          <tr><td class="name">5. 重写</td><td>NPU子图 → OP_NPU_DELEGATE</td><td>边界tensor检测 + 消费者重指向 + NOP标记</td></tr>
+          <tr><td class="name">6. 编码</td><td>ln_codegen_compile()</td><td>blob 序列化到 .ln npu_blobs 段</td></tr>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ========== TAB: BINARY FORMAT ========== -->
+<div class="panel" id="tab-binary">
+  <div class="section-hdr"><h2>.ln 二进制文件布局</h2><span class="badge badge-ln">所有段64字节对齐</span></div>
+
+  <div style="background:var(--card);border:1px solid var(--border);border-radius:10px;padding:24px;overflow-x:auto;">
+    <table class="struct-table" style="min-width:800px;">
+      <tr><th>偏移</th><th>段名</th><th>类型</th><th>大小</th><th>说明</th></tr>
+      <tr>
+        <td class="size">0x00</td>
+        <td class="name">header</td>
+        <td>ln_model_header_t</td>
+        <td class="size">80 B</td>
+        <td>魔数 + 各段偏移/大小/数量</td>
+      </tr>
+      <tr>
+        <td class="size">0x50</td>
+        <td class="name">[padding]</td>
+        <td>—</td>
+        <td class="size">至 64B 对齐</td>
+        <td>对齐填充</td>
+      </tr>
+      <tr>
+        <td class="size">0x80</td>
+        <td class="name">op_steps[]</td>
+        <td>ln_op_step_t[N]</td>
+        <td class="size">N &times; 48 B</td>
+        <td>执行步骤：opcode + input_ids[8] + output_ids[8] + param_offset</td>
+      </tr>
+      <tr>
+        <td class="size">...</td>
+        <td class="name">tensor_descs[]</td>
+        <td>ln_tensor_desc_t[M]</td>
+        <td class="size">M &times; 40 B</td>
+        <td>张量描述：shape[4] + dtype + is_constant + required_bytes</td>
+      </tr>
+      <tr>
+        <td class="size">...</td>
+        <td class="name">params_blob</td>
+        <td>raw bytes</td>
+        <td class="size">可变</td>
+        <td>所有算子参数结构体（Conv2D/FC/Pool...）</td>
+      </tr>
+      <tr>
+        <td class="size">...</td>
+        <td class="name">custom_names_blob</td>
+        <td>raw bytes</td>
+        <td class="size">可变</td>
+        <td>自定义算子名（\0分隔）</td>
+      </tr>
+      <tr>
+        <td class="size">...</td>
+        <td class="name">const_blob</td>
+        <td>raw bytes</td>
+        <td class="size">可变</td>
+        <td>常量数据：权重 + 偏置（运行时只读）</td>
+      </tr>
+      <tr>
+        <td class="size">...</td>
+        <td class="name">plan_blob</td>
+        <td>uint32_t[M]</td>
+        <td class="size">M &times; 4 B</td>
+        <td>每个 tensor 预计算的 arena offset</td>
+      </tr>
+      <tr>
+        <td class="size">...</td>
+        <td class="name">device_table</td>
+        <td>ln_device_info_t[D]</td>
+        <td class="size">D &times; 16 B</td>
+        <td>设备信息（device_id + arena_id + mem_base/size）</td>
+      </tr>
+      <tr>
+        <td class="size">...</td>
+        <td class="name">npu_blobs</td>
+        <td>entries + blob data</td>
+        <td class="size">可变</td>
+        <td>NPU delegate：entry(72B) + vendor blob data</td>
+      </tr>
+    </table>
+  </div>
+
+  <div class="two-col" style="margin-top:24px;">
+    <div class="card">
+      <h3><span class="dot" style="background:var(--ln)"></span> Header 字段（80B）</h3>
+      <table class="struct-table">
+        <tr><th>字段</th><th>偏移</th><th>类型</th><th>说明</th></tr>
+        <tr><td class="name">magic</td><td>0</td><td>uint32</td><td class="size">0x4C4E464D</td></tr>
+        <tr><td class="name">version</td><td>4</td><td>uint32</td><td class="size">v2.5</td></tr>
+        <tr><td class="name">num_steps</td><td>8</td><td>uint16</td><td>执行步骤数</td></tr>
+        <tr><td class="name">num_tensors</td><td>10</td><td>uint16</td><td>张量总数</td></tr>
+        <tr><td class="name">num_inputs</td><td>12</td><td>uint16</td><td>图输入数</td></tr>
+        <tr><td class="name">num_outputs</td><td>14</td><td>uint16</td><td>图输出数</td></tr>
+        <tr><td class="name">total_const_bytes</td><td>28</td><td>uint32</td><td>常量总大小</td></tr>
+      </table>
+    </div>
+    <div class="card">
+      <h3><span class="dot" style="background:var(--ln)"></span> 关键结构体 sizeof</h3>
+      <table class="struct-table">
+        <tr><th>结构体</th><th class="size">sizeof</th><th>说明</th></tr>
+        <tr><td class="name">ln_model_header_t</td><td class="size">80 B</td><td>文件头</td></tr>
+        <tr><td class="name">ln_op_step_t</td><td class="size">48 B</td><td>执行步骤</td></tr>
+        <tr><td class="name">ln_tensor_desc_t</td><td class="size">40 B</td><td>张量描述</td></tr>
+        <tr><td class="name">ln_npu_blob_entry_t</td><td class="size">72 B</td><td>NPU blob 元数据</td></tr>
+        <tr><td class="name">ln_device_info_t</td><td class="size">16 B</td><td>设备信息</td></tr>
+        <tr><td class="name">ln_tensor_runtime_t</td><td class="size">8 B</td><td>运行时张量位置</td></tr>
+      </table>
+    </div>
+  </div>
+</div>
+
+<!-- ========== TAB: DATA STRUCTURES ========== -->
+<div class="panel" id="tab-structs">
+  <div class="section-hdr"><h2>核心数据结构关系图</h2></div>
+
+  <div style="background:var(--card);border:1px solid var(--border);border-radius:10px;padding:24px;overflow-x:auto;">
+    <svg viewBox="0 0 1120 720" style="width:100%;max-width:1120px;display:block;margin:0 auto;">
+      <defs>
+        <marker id="arrow" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6" fill="#6e7681"/></marker>
+        <marker id="arrow-pc" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6" fill="#5c8dff"/></marker>
+        <marker id="arrow-rt" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6" fill="#f78166"/></marker>
+        <marker id="arrow-npu" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6" fill="#a371f7"/></marker>
+      </defs>
+
+      <!-- Background regions -->
+      <rect x="10" y="10" width="540" height="700" rx="10" fill="rgba(92,141,255,0.04)" stroke="rgba(92,141,255,0.15)"/>
+      <text x="280" y="36" text-anchor="middle" fill="#5c8dff" font-size="13" font-weight="600">PC 编译端 (kernel/pc/ + compiler/)</text>
+
+      <rect x="570" y="10" width="540" height="700" rx="10" fill="rgba(247,129,102,0.04)" stroke="rgba(247,129,102,0.15)"/>
+      <text x="840" y="36" text-anchor="middle" fill="#f78166" font-size="13" font-weight="600">嵌入式运行时 (src/ + kernels/)</text>
+
+      <!-- PC side boxes -->
+      <rect x="40" y="60" width="230" height="55" rx="8" fill="#161922" stroke="#5c8dff" stroke-width="1.5"/>
+      <text x="155" y="80" text-anchor="middle" fill="#5c8dff" font-size="12" font-weight="600">LnIRGraph</text>
+      <text x="155" y="98" text-anchor="middle" fill="#c9d1d9" font-size="10">nodes[] · tensors[] · npu_blobs[]</text>
+
+      <rect x="300" y="60" width="220" height="55" rx="8" fill="#161922" stroke="#5c8dff" stroke-width="1.5"/>
+      <text x="410" y="80" text-anchor="middle" fill="#5c8dff" font-size="12" font-weight="600">LnIRNode</text>
+      <text x="410" y="98" text-anchor="middle" fill="#c9d1d9" font-size="10">opcode · params · I/O IDs · device_id</text>
+
+      <rect x="40" y="135" width="230" height="50" rx="8" fill="#161922" stroke="#5c8dff" stroke-width="1"/>
+      <text x="155" y="155" text-anchor="middle" fill="#5c8dff" font-size="11" font-weight="600">LnIRTensor</text>
+      <text x="155" y="173" text-anchor="middle" fill="#c9d1d9" font-size="10">name · shape · const_blob · mem_space</text>
+
+      <!-- PC arrows -->
+      <line x1="270" y1="87" x2="298" y2="87" stroke="#5c8dff" stroke-width="1" marker-end="url(#arrow-pc)"/>
+      <line x1="155" y1="115" x2="155" y2="133" stroke="#6e7681" stroke-width="1" marker-end="url(#arrow)"/>
+
+      <!-- NPU Compiler box (NEW) -->
+      <rect x="40" y="210" width="480" height="65" rx="8" fill="rgba(163,113,247,0.08)" stroke="#a371f7" stroke-width="1.5"/>
+      <text x="280" y="232" text-anchor="middle" fill="#a371f7" font-size="12" font-weight="600">ln_npu_compiler_t (NPU 编译器抽象层)</text>
+      <text x="280" y="250" text-anchor="middle" fill="#6e7681" font-size="10">compiler/include/ln_compiler_npu.h  ·  compiler/src/ln_compiler_npu_framework.c</text>
+      <text x="280" y="266" text-anchor="middle" fill="#c9d1d9" font-size="10">vtable{compatible, compile}  ·  注册表  ·  子图提取  ·  图重写  ·  vendor stubs</text>
+
+      <line x1="280" y1="185" x2="280" y2="208" stroke="#a371f7" stroke-width="1.5" marker-end="url(#arrow-npu)"/>
+
+      <!-- Codegen box -->
+      <rect x="40" y="305" width="480" height="50" rx="8" fill="rgba(63,185,80,0.1)" stroke="#3fb950" stroke-width="1.5"/>
+      <text x="280" y="327" text-anchor="middle" fill="#3fb950" font-size="12" font-weight="600">ln_codegen_compile() &mdash; 12步序列化</text>
+      <text x="280" y="345" text-anchor="middle" fill="#c9d1d9" font-size="10">IR图 → .ln 二进制（含 npu_blobs 段，所有段64B对齐）</text>
+
+      <line x1="280" y1="275" x2="280" y2="303" stroke="#3fb950" stroke-width="1.5" marker-end="url(#arrow-pc)"/>
+
+      <!-- .ln file -->
+      <rect x="430" y="385" width="170" height="45" rx="8" fill="rgba(63,185,80,0.15)" stroke="#3fb950" stroke-width="2"/>
+      <text x="515" y="407" text-anchor="middle" fill="#3fb950" font-size="12" font-weight="600">.ln 二进制文件</text>
+      <text x="515" y="423" text-anchor="middle" fill="#c9d1d9" font-size="10">自包含·单文件部署</text>
+
+      <line x1="515" y1="355" x2="515" y2="383" stroke="#3fb950" stroke-width="1.5" marker-end="url(#arrow-pc)"/>
+
+      <!-- Cross region arrow -->
+      <line x1="600" y1="407" x2="638" y2="407" stroke="#3fb950" stroke-width="2" stroke-dasharray="6,3" marker-end="url(#arrow-rt)"/>
+
+      <!-- Runtime side -->
+      <rect x="650" y="60" width="430" height="70" rx="8" fill="#161922" stroke="#f78166" stroke-width="1.5"/>
+      <text x="865" y="82" text-anchor="middle" fill="#f78166" font-size="12" font-weight="600">ln_engine_t</text>
+      <text x="865" y="100" text-anchor="middle" fill="#6e7681" font-size="10">顶级运行时上下文</text>
+      <text x="865" y="116" text-anchor="middle" fill="#c9d1d9" font-size="10">plan[] · tensor_descs[] · runtime[] · arenas[] · kernel_table[]</text>
+
+      <!-- Engine sub-boxes -->
+      <rect x="650" y="155" width="200" height="55" rx="8" fill="#161922" stroke="rgba(247,129,102,0.4)" stroke-width="1"/>
+      <text x="750" y="177" text-anchor="middle" fill="#f78166" font-size="11" font-weight="600">ln_op_step_t[] (plan)</text>
+      <text x="750" y="195" text-anchor="middle" fill="#6e7681" font-size="10">opcode · I/O slots · params</text>
+
+      <rect x="880" y="155" width="200" height="55" rx="8" fill="#161922" stroke="rgba(247,129,102,0.4)" stroke-width="1"/>
+      <text x="980" y="177" text-anchor="middle" fill="#f78166" font-size="11" font-weight="600">ln_tensor_desc_t[]</text>
+      <text x="980" y="195" text-anchor="middle" fill="#6e7681" font-size="10">shape · dtype · required_bytes</text>
+
+      <line x1="865" y1="130" x2="750" y2="153" stroke="#6e7681" stroke-width="1" marker-end="url(#arrow)"/>
+      <line x1="865" y1="130" x2="980" y2="153" stroke="#6e7681" stroke-width="1" marker-end="url(#arrow)"/>
+
+      <!-- Memory -->
+      <rect x="650" y="235" width="200" height="55" rx="8" fill="#161922" stroke="#d29922" stroke-width="1"/>
+      <text x="750" y="257" text-anchor="middle" fill="#d29922" font-size="11" font-weight="600">ln_opus_t (Arena)</text>
+      <text x="750" y="275" text-anchor="middle" fill="#6e7681" font-size="10">用户提供 buffer → alloc / reset</text>
+
+      <rect x="880" y="235" width="200" height="55" rx="8" fill="#161922" stroke="#d29922" stroke-width="1"/>
+      <text x="980" y="257" text-anchor="middle" fill="#d29922" font-size="11" font-weight="600">ln_tensor_runtime_t[]</text>
+      <text x="980" y="275" text-anchor="middle" fill="#6e7681" font-size="10">{arena_id, offset} &rarr; 数据指针</text>
+
+      <!-- NPU HAL -->
+      <rect x="650" y="315" width="430" height="70" rx="8" fill="#161922" stroke="#a371f7" stroke-width="1.5"/>
+      <text x="865" y="337" text-anchor="middle" fill="#a371f7" font-size="12" font-weight="600">ln_npu_hal_driver_t</text>
+      <text x="865" y="355" text-anchor="middle" fill="#6e7681" font-size="10">compatible + vtable{init, load_blob, invoke, unload}</text>
+      <text x="865" y="373" text-anchor="middle" fill="#c9d1d9" font-size="10">静态注册表 · strcmp 匹配 · 零动态分配</text>
+
+      <!-- Devices -->
+      <rect x="650" y="410" width="200" height="55" rx="8" fill="#161922" stroke="#79c0ff" stroke-width="1"/>
+      <text x="750" y="432" text-anchor="middle" fill="#79c0ff" font-size="11" font-weight="600">ln_device_info_t[]</text>
+      <text x="750" y="450" text-anchor="middle" fill="#6e7681" font-size="10">device_id · arena_id · base/size</text>
+
+      <rect x="880" y="410" width="200" height="55" rx="8" fill="#161922" stroke="#79c0ff" stroke-width="1"/>
+      <text x="980" y="432" text-anchor="middle" fill="#79c0ff" font-size="11" font-weight="600">ln_npu_blob_entry_t[]</text>
+      <text x="980" y="450" text-anchor="middle" fill="#6e7681" font-size="10">name · compatible · blob data</text>
+
+      <!-- Run loop -->
+      <rect x="650" y="490" width="430" height="55" rx="8" fill="rgba(63,185,80,0.1)" stroke="#3fb950" stroke-width="1.5"/>
+      <text x="865" y="512" text-anchor="middle" fill="#3fb950" font-size="12" font-weight="600">ln_engine_run() 主循环</text>
+      <text x="865" y="530" text-anchor="middle" fill="#c9d1d9" font-size="10">遍历 plan[] → kernel_table[opcode] → kernel(ins, outs)</text>
+
+      <line x1="865" y1="385" x2="865" y2="488" stroke="#3fb950" stroke-width="1" marker-end="url(#arrow-rt)"/>
+
+      <!-- Compiler ↔ HAL symmetry arrow -->
+      <line x1="520" y1="242" x2="648" y2="350" stroke="#a371f7" stroke-width="1.5" stroke-dasharray="4,3"/>
+      <text x="584" y="288" text-anchor="middle" fill="#a371f7" font-size="9" font-weight="500">对称设计</text>
+      <text x="584" y="302" text-anchor="middle" fill="#6e7681" font-size="8">compatible 匹配</text>
+
+      <!-- Output -->
+      <rect x="650" y="570" width="430" height="55" rx="8" fill="rgba(163,113,247,0.1)" stroke="#a371f7" stroke-width="1"/>
+      <text x="865" y="592" text-anchor="middle" fill="#a371f7" font-size="12" font-weight="600">推理输出 &mdash; CPU + NPU 异构执行完成</text>
+      <text x="865" y="612" text-anchor="middle" fill="#6e7681" font-size="10">ln_get_output(eng, idx) &rarr; void*</text>
+
+      <line x1="865" y1="545" x2="865" y2="568" stroke="#a371f7" stroke-width="1" marker-end="url(#arrow-rt)"/>
+    </svg>
+  </div>
+
+  <div class="legend" style="margin-top:16px;">
+    <div class="legend-item"><div class="legend-dot" style="background:var(--pc)"></div>PC 编译器</div>
+    <div class="legend-item"><div class="legend-dot" style="background:var(--ln)"></div>.ln 二进制/Codegen</div>
+    <div class="legend-item"><div class="legend-dot" style="background:var(--rt)"></div>嵌入式运行时</div>
+    <div class="legend-item"><div class="legend-dot" style="background:var(--npu)"></div>NPU HAL</div>
+    <div class="legend-item"><div class="legend-dot" style="background:var(--cpu)"></div>内存管理</div>
+  </div>
+</div>
+
+</main>
+
+<footer>
+  LightNet v2.5 &mdash; PC编译 + NPU编译器 + 嵌入式运行时 &mdash; CPU/NPU 异构推理引擎
+</footer>
+
+<script>
+function switchTab(name) {
+  document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+  document.querySelectorAll('.nav-tabs button').forEach(b => b.classList.remove('active'));
+  document.getElementById('tab-' + name).classList.add('active');
+  event.target.classList.add('active');
+}
+</script>
+</body>
+</html>

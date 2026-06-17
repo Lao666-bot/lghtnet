@@ -1,0 +1,138 @@
+name: LightNet CI
+
+on:
+  push:
+    branches: [main, master, develop]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  pc-tests:
+    name: PC Compiler + Runtime Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Directory
+        run: mkdir -p build
+      - name: Install Dependencies
+        run: sudo apt-get update && sudo apt-get install -y gcc
+
+      - name: test_pc_pipeline
+        run: |
+          gcc -std=c99 -Wall -Werror -Wno-unused-parameter -Wno-comment -Wno-type-limits \
+            -Wno-format-truncation -Waddress-of-packed-member \
+            -Iinclude -Ikernel/pc/include \
+            test/test_pc_pipeline.c kernel/pc/src/*.c compiler/src/ln_compiler_npu_framework.c \
+            compiler/vendors/arm/ln_compiler_npu_ethosu.c \
+            -o build/test_pc_pipeline -lm
+          build/test_pc_pipeline
+
+      - name: test_pass
+        run: |
+          gcc -std=c99 -Wall -Werror -Wno-unused-parameter -Wno-comment -Wno-type-limits \
+            -Waddress-of-packed-member \
+            -Iinclude -Ikernel/pc/include \
+            test/test_pass.c kernel/pc/src/*.c compiler/src/ln_compiler_npu_framework.c \
+            compiler/vendors/arm/ln_compiler_npu_ethosu.c \
+            -o build/test_pass -lm
+          build/test_pass
+
+      - name: test_e2e
+        run: |
+          gcc -std=c99 -Wall -Werror -Wno-unused-parameter -Wno-comment -Wno-type-limits \
+            -Waddress-of-packed-member \
+            -Iinclude -Ikernels/cpu \
+            test/test_e2e.c src/ln_runtime.c src/ln_memory.c hal/src/ln_hal_npu_framework.c \
+            kernels/cpu/*.c -o build/test_e2e -lm
+          cd build && ./test_e2e
+
+      - name: test_custom_op
+        run: |
+          gcc -std=c99 -Wall -Werror -Wno-unused-parameter -Wno-comment -Wno-type-limits \
+            -Waddress-of-packed-member \
+            -Iinclude -Ikernels/cpu \
+            test/test_custom_op.c src/ln_runtime.c src/ln_memory.c \
+            kernels/cpu/activation.c kernels/cpu/elementwise.c kernels/cpu/softmax.c \
+            kernels/cpu/reshape.c kernels/cpu/memcopy.c \
+            -o build/test_custom_op -lm
+          build/test_custom_op
+
+      - name: test_device_table
+        run: |
+          gcc -std=c99 -Wall -Werror -Wno-unused-parameter -Wno-comment -Wno-type-limits \
+            -Waddress-of-packed-member \
+            -Iinclude -Ikernels/cpu \
+            test/test_device_table.c src/ln_runtime.c src/ln_memory.c hal/src/ln_hal_npu_framework.c \
+            kernels/cpu/activation.c -o build/test_device_table -lm
+          build/test_device_table
+
+      - name: test_model_lifecycle
+        run: |
+          gcc -std=c99 -Wall -Werror -Wno-unused-parameter -Wno-comment -Wno-type-limits \
+            -Waddress-of-packed-member \
+            -Iinclude -Ikernels/cpu \
+            test/test_model_lifecycle.c src/ln_runtime.c src/ln_memory.c hal/src/ln_hal_npu_framework.c \
+            kernels/cpu/*.c -o build/test_model_lifecycle -lm
+          build/test_model_lifecycle kernel/pc/tools/test_model.ln
+
+      - name: test_stability
+        run: |
+          gcc -std=c99 -Wall -Werror -Wno-unused-parameter -Wno-comment -Wno-type-limits \
+            -Waddress-of-packed-member \
+            -Iinclude -Ikernels/cpu \
+            test/test_stability.c src/ln_runtime.c src/ln_memory.c \
+            kernels/cpu/*.c -o build/test_stability -lm
+          build/test_stability
+
+  sanitize:
+    name: Sanitizer + Fuzz Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Directory
+        run: mkdir -p build
+      - name: Install Dependencies
+        run: sudo apt-get update && sudo apt-get install -y gcc
+
+      - name: ASAN/UBSAN Runtime Test
+        run: |
+          gcc -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer \
+            -std=c99 -Wall -Wno-unused-parameter -Wno-comment -Wno-type-limits \
+            -Iinclude -Ikernels/cpu \
+            test/test_e2e.c src/ln_runtime.c src/ln_memory.c hal/src/ln_hal_npu_framework.c \
+            kernels/cpu/*.c -o build/test_e2e_san -lm
+          cd build && ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 ./test_e2e_san
+
+      - name: Fuzz Harness Build
+        run: |
+          gcc -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer \
+            -std=c99 -Wall -Wno-unused-parameter -Wno-comment -Wno-type-limits \
+            -DSTANDALONE_FUZZ -Iinclude -Ikernels/cpu \
+            test/fuzz_ln_parser.c src/ln_runtime.c src/ln_memory.c hal/src/ln_hal_npu_framework.c \
+            kernels/cpu/*.c -o build/fuzz_ln_parser -lm
+          echo "Fuzz harness build: OK"
+
+  arm-check:
+    name: ARM Cross-Compile (Cortex-M3)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install ARM Toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-arm-none-eabi
+
+      - name: Cross-Compile Cortex-M3
+        run: |
+          mkdir -p build
+          arm-none-eabi-gcc -mcpu=cortex-m3 -mthumb -std=c99 \
+            -Wall -Werror -Wno-unused-parameter -Waddress-of-packed-member \
+            -nostdlib -ffreestanding -fno-builtin \
+            -ffunction-sections -fdata-sections -Wl,--gc-sections \
+            -Iinclude -Ikernels/cpu -Isrc -T test/mps2.ld \
+            test/arm_startup.c test/test_arm_npu_qemu.c \
+            src/ln_runtime.c src/ln_memory.c hal/src/ln_hal_npu_framework.c \
+            kernels/cpu/conv2d.c kernels/cpu/activation.c \
+            kernels/cpu/memcopy.c kernels/cpu/reshape.c \
+            -lgcc -o build/test_arm_npu.elf
+          echo "ARM build: OK"

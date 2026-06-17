@@ -1,0 +1,29 @@
+# Build outputs
+build/
+*.exe
+*.o
+*.elf
+*.map
+*.ln
+# Keep demo/test .ln files under version control
+!kernel/pc/tools/test_model.ln
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# CI temporaries
+*.dSYM/
+*.stackdump

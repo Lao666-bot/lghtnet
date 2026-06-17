@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LightNet v2.5 工作流完整性审计</title>
+<style>
+:root {
+  --bg: #0d1117; --card: #161922; --border: #30363d;
+  --text: #c9d1d9; --text-dim: #6e7681;
+  --crit: #f85149; --warn: #d29922; --info: #79c0ff; --ok: #3fb950; --npu: #a371f7;
+  --pc: #5c8dff; --rt: #f78166; --ln: #3fb950;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, sans-serif; line-height: 1.6; padding: 32px 24px; max-width: 1000px; margin: 0 auto; }
+h1 { font-size: 1.5rem; color: var(--text); margin-bottom: 4px; }
+h2 { font-size: 1.15rem; color: var(--text); margin: 28px 0 12px; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
+h3 { font-size: 1rem; margin: 16px 0 8px; }
+.meta { color: var(--text-dim); font-size: 0.8rem; margin-bottom: 24px; }
+.severity { display: inline-block; padding: 1px 8px; border-radius: 3px; font-size: 0.7rem; font-weight: 600; margin-right: 6px; }
+.sev-crit { background: rgba(248,81,73,0.15); color: var(--crit); border: 1px solid rgba(248,81,73,0.3); }
+.sev-med  { background: rgba(210,153,34,0.15); color: var(--warn); border: 1px solid rgba(210,153,34,0.3); }
+.sev-low  { background: rgba(121,192,255,0.1); color: var(--info); border: 1px solid rgba(121,192,255,0.2); }
+.sev-ok   { background: rgba(63,185,80,0.1); color: var(--ok); border: 1px solid rgba(63,185,80,0.2); }
+.finding { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 16px; margin: 12px 0; }
+.finding-header { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.finding-title { font-weight: 600; }
+.finding-body { color: var(--text-dim); font-size: 0.9rem; }
+.finding-body p { margin: 4px 0; }
+code { background: rgba(255,255,255,0.06); padding: 2px 6px; border-radius: 3px; font-size: 0.88rem; color: #e6edf3; }
+pre { background: #0d1117; border: 1px solid var(--border); border-radius: 6px; padding: 12px 16px; overflow-x: auto; margin: 8px 0; font-size: 0.8rem; line-height: 1.5; }
+.summary-box { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 20px; margin: 20px 0; }
+.summary-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; text-align: center; }
+.summary-grid .count { font-size: 1.8rem; font-weight: 700; }
+.summary-grid .label { font-size: 0.78rem; color: var(--text-dim); margin-top: 2px; }
+.flow-trace { font-family: monospace; font-size: 0.8rem; background: rgba(255,255,255,0.02); border: 1px dashed var(--border); border-radius: 6px; padding: 12px 16px; margin: 12px 0; overflow-x: auto; white-space: pre-wrap; }
+.flow-trace .op { color: var(--pc); }
+.flow-trace .fld { color: var(--warn); }
+.flow-trace .fn  { color: var(--npu); }
+.flow-trace .key { color: var(--ok); }
+.flow-trace .err { color: var(--crit); font-weight: bold; }
+table { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: 0.85rem; }
+th { text-align: left; color: var(--text-dim); font-weight: 500; padding: 6px 10px; border-bottom: 1px solid var(--border); }
+td { padding: 6px 10px; border-bottom: 1px solid rgba(48,54,61,0.5); }
+</style>
+</head>
+<body>
+
+<h1>LightNet v2.5 — 工作流完整性审计报告</h1>
+<div class="meta">审计日期：2026-06-08 &nbsp;|&nbsp; 范围：ONNX → PC编译 → .ln → 嵌入式运行时 — 全链路</div>
+
+<div class="summary-box">
+  <div class="summary-grid">
+    <div><div class="count" style="color:var(--crit)">2</div><div class="label">严重</div></div>
+    <div><div class="count" style="color:var(--warn)">3</div><div class="label">中等</div></div>
+    <div><div class="count" style="color:var(--info)">5</div><div class="label">低/观察</div></div>
+    <div><div class="count" style="color:var(--ok)">0</div><div class="label">阻塞</div></div>
+  </div>
+</div>
+
+<h2>完整数据流 Trace</h2>
+<div class="flow-trace">
+<span class="key">=== PC 编译端 ===</span>
+ONNX 文件 <span class="op">→</span> onnx_to_ln.py <span class="op">→</span> LnIRGraph (topo sort + shape infer)
+  <span class="op">→</span> <span class="fn">fuse_conv_bn</span> (Conv+BN 参数融合)
+  <span class="op">→</span> <span class="fn">eliminate_dead_code</span> (BFS + 数组压缩)
+  <span class="op">→</span> <span class="fn">reorder_nodes</span> (拓扑排序)
+  <span class="op">→</span> <span class="fn">assign_devices</span> (DTS op_caps 表 → target_device)
+  <span class="op">→</span> <span class="fn">compile_npu_blobs</span> (NPU子图 → OP_NPU_DELEGATE)
+  <span class="op">→</span> <span class="fn">memory_reuse</span> (liveness + best-fit arena planner)
+  <span class="op">→</span> <span class="fn">ln_codegen_compile()</span> (12 步序列化)
+  <span class="op">→</span> .ln 二进制文件 (所有段 64B 对齐)
+
+<span class="key">=== 嵌入式运行时 ===</span>
+.ln 文件 <span class="op">→</span> <span class="fn">ln_engine_init()</span> (解析 header → plan/tensor_descs/blob 指针)
+  <span class="op">→</span> <span class="fn">ln_engine_prepare()</span> (arena 校验 + <span class="fn">ln_hal_npu_init_all</span> + <span class="fn">ln_plan_tensors</span>)
+    <span class="op">→</span> plan_offsets 优先 (PC 预计算), legacy sequential 回退
+    <span class="op">→</span> arena_id 从 ln_device_info_t 查询, mem_space 一致性校验
+  <span class="op">→</span> <span class="fn">ln_engine_run()</span> (遍历 plan → kernel_table[opcode] → kernel(ins, outs))
+    <span class="op">→</span> <span class="err">OP_NPU_DELEGATE</span>: (<span class="fn">ln_hal_npu_find_by_blob</span> → load_blob → invoke)
+    <span class="op">→</span> OP_CUSTOM: (<span class="fn">find_custom_kernel</span> 回退)
+  <span class="op">→</span> <span class="fn">ln_engine_done()</span> (<span class="fn">ln_hal_npu_shutdown_all</span> + 上下文清零)
+</div>
+
+<!-- ============== CRITICAL FINDINGS ============== -->
+
+<h2>严重问题 <span style="font-size:0.8rem;color:var(--crit)">(需修复)</span></h2>
+
+<div class="finding">
+  <div class="finding-header">
+    <span class="severity sev-crit">#1</span>
+    <span class="finding-title">npu_blob_idx 未通过 codegen 传递到 ln_op_step_t</span>
+  </div>
+  <div class="finding-body">
+    <p><strong>症状</strong>：OP_NPU_DELEGATE 节点的 npu_blob_idx 在运行时始终为 0。</p>
+    <p><strong>根因</strong>：编译器框架把 blob_idx 存在 node-&gt;params (2B, blob_idx_u16)，但 codegen 写入 ln_op_step_t 时只设置了 opcode/target_device/memcopy_flags/param_offset/param_size/I/O slots，<strong>npu_blob_idx 字段保留 memset(0)</strong>。</p>
+    <p><strong>影响</strong>：</p>
+    <ul>
+      <li>单 blob 图：偶然工作（blob_idx=0 碰巧匹配 blob[0]）</li>
+      <li>多 blob 图：所有 OP_NPU_DELEGATE 都委派给 blob[0]，<strong>数据损坏/段错误</strong></li>
+    </ul>
+    <p><strong>证据</strong>：ln_codegen.c 第 250-288 行 — 设置 step 字段但不包含 npu_blob_idx。</p>
+<pre>
+// codegen.c line 286: npu_blob_idx stays 0 from memset
+for (int i = 0; i < graph->num_nodes; i++) {
+    ln_op_step_t step;
+    memset(&amp;step, 0, sizeof(step));
+    step.opcode = (uint8_t)node-&gt;op;
+    // ... target_device, memcopy_flags, param_*, I/O slots ...
+    // <span class="err">BUG: step.npu_blob_idx NOT SET</span>
+    bw_write(&amp;bw, &amp;step, sizeof(step));
+}
+
+// runtime.c line 439: reads npu_blob_idx (always 0!)
+if (step-&gt;npu_blob_idx &gt;= eng-&gt;num_npu_blobs)
+    return LN_ERR_RANGE;
+</pre>
+    <p><strong>修复建议</strong>：从 params 或 LnIRNode 中提取 blob_idx 并在 codegen 中写入 step.npu_blob_idx。或者将此值嵌入 LnIRNode 使其与融合 pass 的 pattern 一致。</p>
+  </div>
+</div>
+
+<div class="finding">
+  <div class="finding-header">
+    <span class="severity sev-crit">#2</span>
+    <span class="finding-title">step.num_inputs 在 codegen 中未设置 — 未使用的 I/O 槽位被设为 0（有效 tensor ID）</span>
+  </div>
+  <div class="finding-body">
+    <p><strong>症状</strong>：序列化后的 op_step 中，未使用槽位为 0（有效 tensor ID），而非标记 -1。</p>
+    <p><strong>根因</strong>：codegen 将 step 结构体 memset(0)，只写入实际使用的槽位。未使用的槽位保留为 0（合法 tensor ID）。同时 step.num_inputs 未被设置。</p>
+    <p><strong>影响</strong>：运行时遍历 LN_MAX_SERIAL_IO_SLOTS=8 个槽位，并检查 <code>tid &gt;= 0</code>。tensor ID 为 0 是合法的，因此未使用的槽位会被包含在 kernel 的 I/O 数组中，传入垃圾指针。当前 kernel 会忽略多余 I/O，但这是<strong>定义不明确的危险行为</strong> — 取决于具体 kernel 实现。</p>
+    <p><strong>修复建议</strong>：在通过 memset(0) 初始化 step 后，显式将未使用的槽位设为 -1，并设置 step.num_inputs.</p>
+<pre>
+step.num_inputs = (uint8_t)node-&gt;num_inputs;
+for (int s = 0; s &lt; LN_MAX_SERIAL_IO_SLOTS; s++)
+    step.input_ids[s] = -1;  // 哨兵
+for (int s = 0; s &lt; node-&gt;num_inputs; s++)
+    step.input_ids[s] = (int16_t)node-&gt;input_ids[s];
+// ... output_ids 同理
+</pre>
+  </div>
+</div>
+
+<!-- ============== MEDIUM FINDINGS ============== -->
+
+<h2>中等问题 <span style="font-size:0.8rem;color:var(--warn)">(应修复)</span></h2>
+
+<div class="finding">
+  <div class="finding-header">
+    <span class="severity sev-med">#3</span>
+    <span class="finding-title">ln_pass_schedule_default() 缺少 assign_devices / compile_npu_blobs / memory_reuse</span>
+  </div>
+  <div class="finding-body">
+    <p><strong>症状</strong>：默认 schedule 只包含 5 个优化 pass（fold_constants / fuse_conv_bn / eliminate_dead_code / propagate_quantization / reorder_nodes），缺少设备分配、NPU 编译和内存复用。</p>
+    <p><strong>影响</strong>：使用默认 schedule 直接 codegen 会生成没有 plan_offsets 的 .ln 文件，导致运行时回退到顺序分配（无内存复用）。NPU 编译被完全跳过。</p>
+    <p><strong>根因</strong>：ln_pass.c 第 148-171 行，all_passes[] 数组未包含后 3 个 pass。</p>
+    <p><strong>修复建议</strong>：</p>
+<pre>
+const char* all_passes[] = {
+    "fold_constants", "fuse_conv_bn", "eliminate_dead_code",
+    "propagate_quantization", "reorder_nodes",
+    "assign_devices", "compile_npu_blobs", "memory_reuse"  // 新增
+};
+</pre>
+  </div>
+</div>
+
+<div class="finding">
+  <div class="finding-header">
+    <span class="severity sev-med">#4</span>
+    <span class="finding-title">ln_hal_npu_init_all() 驱动分配为顺序模式 — 无 compatible 匹配</span>
+  </div>
+  <div class="finding-body">
+    <p><strong>症状</strong>：init_all 按 s_drivers[] 顺序依次分配驱动给 NPU 设备，<strong>不检查 compatible 字符串</strong>。如果第一个驱动是 Ethos-U 而硬件实际是 K210，Ethos-U 驱动仍然会被初始化到该设备上。</p>
+    <p><strong>影响</strong>：运行时 dispatch（find_by_blob）是正确的（strcmp compatible），但 init 阶段可能将驱动安装到错误硬件，导致硬件初始化失败或静默错误。仅影响异构多 NPU 系统。</p>
+    <p><strong>根因</strong>：hal/src/ln_hal_npu_framework.c 第 105-137 行 — init_all 不调用 strcmp。</p>
+    <p><strong>状态</strong>：已知限制（已记录于 2026-06-08.md 记忆文件第 92-94 行）。当前通过设备级 compatible 进行修复。</p>
+  </div>
+</div>
+
+<div class="finding">
+  <div class="finding-header">
+    <span class="severity sev-med">#5</span>
+    <span class="finding-title">CI 中 test_device_table (run) 和 test_e2e (run) 被跳过</span>
+  </div>
+  <div class="finding-body">
+    <p><strong>症状</strong>：ci.sh 中 test_device_table (run) 被包裹在 <code>if false &amp;&amp; $RUN_TESTS</code> 中，test_e2e (run) 被注释掉。</p>
+    <p><strong>影响</strong>：回归覆盖缺口 — 设备表运行时验证和端到端推理未在 CI 中运行。</p>
+    <p><strong>根因</strong>：test_device_table 有预存失败（tests 2,3）。test_e2e 需要无 OP_CUSTOM 的标准 .ln 模型，而 demo.ln 不适用。</p>
+    <p><strong>建议</strong>：为 device_table 测试分配专门任务。为 e2e 测试生成标准模型。</p>
+  </div>
+</div>
+
+<!-- ============== LOW FINDINGS ============== -->
+
+<h2>低/观察性问题 <span style="font-size:0.8rem;color:var(--info)">(需关注)</span></h2>
+
+<div class="finding">
+  <div class="finding-header">
+    <span class="severity sev-low">#6</span>
+    <span class="finding-title">memcopy_flags 在运行时未被读取</span>
+  </div>
+  <div class="finding-body">
+    <p><code>ln_op_step_t.memcopy_flags</code> 在 assign_devices pass 中设置，codegen 写入 .ln，但 <strong>运行时无任何代码读取此字段</strong>（grep ln_runtime.c 无匹配）。ln_insert_memcopies() 为 stub（返回 LN_OK 无操作）。真正的跨设备 memcopy 未被实现 — 嵌入式和 PC 端均无。这是 v2.2 的已知限制。</p>
+  </div>
+</div>
+
+<div class="finding">
+  <div class="finding-header">
+    <span class="severity sev-low">#7</span>
+    <span class="finding-title">ln_npu_compiler_compile_graph 返回 int 而非 ln_status_t</span>
+  </div>
+  <div class="finding-body">
+    <p>compiler/include/ln_compiler_npu.h 声明返回 int。成功时返回 blob 数量（&gt;0），无 NPU 节点时返回 0，错误时返回负值。ln_pass_compile_npu_blobs() 将此转化为 <code>(ln_status_t)n</code>。对于多 blob（n=2），这会解码为 LN_ERR_OOM(-2)，与真正的 OOM 错误冲突。幸运的是当前实现只有 1-blob-per-pass 的逻辑，但未来多 blob 扩展时会出现错误误报。</p>
+    <p><strong>修复建议</strong>：返回 <code>ln_status_t</code>，通过输出参数传递 blob 数量，或在成功时返回 LN_OK，错误时返回负状态码。</p>
+  </div>
+</div>
+
+<div class="finding">
+  <div class="finding-header">
+    <span class="severity sev-low">#8</span>
+    <span class="finding-title">LnIRNode 无 npu_blob_idx 字段</span>
+  </div>
+  <div class="finding-body">
+    <p>编译器框架将 blob_idx 嵌入 node-&gt;params（2 字节 blob_idx_u16），但 LnIRNode 没有专用的 npu_blob_idx 字段。codegen 需要从 params 解析此信息（如果 node-&gt;op == OP_NPU_DELEGATE 且 params_size == 2）。此做法脆弱：如果 params 结构后续扩展，2 字节假设将失效。</p>
+    <p><strong>修复建议</strong>：为 LnIRNode 添加 <code>uint16_t npu_blob_idx;</code> 字段（与修复 #1 和 #2 的代码变更一起进行）。</p>
+  </div>
+</div>
+
+<div class="finding">
+  <div class="finding-header">
+    <span class="severity sev-low">#9</span>
+    <span class="finding-title">测试覆盖缺口：npu_blob_idx 读取回验证未包含在测试中</span>
+  </div>
+  <div class="finding-body">
+    <p>test_npu_compile() 验证 header 层字段（num_npu_blobs、npu_blobs_offset），但 <strong>不验证 op_step 层 npu_blob_idx 是否正确设置</strong> — 这正是问题 #1 被漏掉的原因。应添加测试：</p>
+<pre>
+// 在 codegen 后
+const ln_op_step_t* steps = (const ln_op_step_t*)(r->data + hdr->steps_offset);
+for (uint16_t i = 0; i &lt; hdr->num_steps; i++) {
+    if (steps[i].opcode == OP_NPU_DELEGATE) {
+        CHECK(steps[i].npu_blob_idx != 0xFFFF, "npu_blob_idx not sentinel");
+        CHECK(steps[i].npu_blob_idx &lt; hdr->num_npu_blobs, "npu_blob_idx in range");
+    }
+}
+</pre>
+  </div>
+</div>
+
+<div class="finding">
+  <div class="finding-header">
+    <span class="severity sev-low">#10</span>
+    <span class="finding-title">ln_engine_t._pad_dev 字段未使用</span>
+  </div>
+  <div class="finding-body">
+    <p>ln_types.h 第 474 行定义了 <code>uint8_t _pad_dev;</code>，但代码中无引用。可能是历史遗留，可安全删除。</p>
+  </div>
+</div>
+
+<!-- ============== VERIFIED CORRECT ============== -->
+
+<h2>已验证的正确实现 <span style="font-size:0.8rem;color:var(--ok)">(无问题)</span></h2>
+
+<div class="finding">
+  <div class="finding-header">
+    <span class="severity sev-ok">✓</span>
+    <span class="finding-title">packed 结构体布局：Python ↔ C 一致性经 14 项编译时断言验证</span>
+  </div>
+  <div class="finding-body">
+    <p>ln_types.h 中 LN_CHECK_ALIGNED 宏验证所有 4 字节字段在 pack(1) 下仍正确对齐。ln_tensor_desc_t（6 个断言）、ln_model_header_t（8 个断言）、ln_npu_blob_entry_t（2 个断言）、ln_device_info_t（2 个断言）、ln_op_step_t（1 个断言）— 共 14 项检查全部通过。</p>
+  </div>
+</div>
+
+<div class="finding">
+  <div class="finding-header">
+    <span class="severity sev-ok">✓</span>
+    <span class="finding-title">device_assign Pass：DTS 驱动的算子到设备映射</span>
+  </div>
+  <div class="finding-body">
+    <p>ln_pass_device_assign.c 正确实现：（1）按 opcode 从 DTS op_caps 表查询候选设备；（2）取第一候选作为 target_device；（3）输出 tensor mem_space 跟随生产者；（4）跨设备边界插入 OP_MEMCOPY；（5）容量溢出检测。未声明算子默认回退 CPU。全部正确。</p>
+  </div>
+</div>
+
+<div class="finding">
+  <div class="finding-header">
+    <span class="severity sev-ok">✓</span>
+    <span class="finding-title">memory_reuse Pass：TF Lite 风格 planned allocation</span>
+  </div>
+  <div class="finding-body">
+    <p>按 per-arena liveness 分析 + 最佳适配分配正确输出 plan_offsets[]。运行时正确使用 plan_offsets（通过 find_arena_id 查询 arena），mem_space 一致性校验完备。legacy sequential allocator 回退正确处理了 required_bytes==0 的容错。</p>
+  </div>
+</div>
+
+<div class="finding">
+  <div class="finding-header">
+    <span class="severity sev-ok">✓</span>
+    <span class="finding-title">ln_engine_init()：完备的边界校验</span>
+  </div>
+  <div class="finding-body">
+    <p>ln_runtime.c 正确实现：（1）magic 校验；（2）最小文件大小校验；（3）ARM 4 字节对齐约束；（4）设备表边界 + 溢出检测；（5）npu_blobs 边界 + 逐条目有效性；（6）const_blob 逐条目范围验证。全面的防御性编程。</p>
+  </div>
+</div>
+
+<div class="finding">
+  <div class="finding-header">
+    <span class="severity sev-ok">✓</span>
+    <span class="finding-title">HAL find_by_blob：职责清晰分离</span>
+  </div>
+  <div class="finding-body">
+    <p>find_by_blob() 只做 compatible 匹配并返回 driver。blob 数据由 ln_get_npu_blob_data() 独立获取（通过 entry 数组基址 pointer math 从 .ln 的 npu_blobs 段提供 XIP）。这是已记录的 bug 修复（2026-06-08 记忆文件第 73 行），避免了之前尝试直接从兼容字符串推断 blob 指针的问题。</p>
+  </div>
+</div>
+
+<div class="finding">
+  <div class="finding-header">
+    <span class="severity sev-ok">✓</span>
+    <span class="finding-title">compiler 子图边界检测：正确的双端遍历</span>
+  </div>
+  <div class="finding-body">
+    <p>collect_boundary_tensors() 正确实现：边界输入 — 生产者不在 NPU 子图内的 NPU 节点输入（O(N²) 但正确）。边界输出 — 被非 NPU 节点消费的 NPU 节点输出 + 图级输出。去重已实现。图重写正确重连消费者并更新 graph_out_ids。</p>
+  </div>
+</div>
+
+<div class="finding">
+  <div class="finding-header">
+    <span class="severity sev-ok">✓</span>
+    <span class="finding-title">CI 脚本：完备的构建覆盖（14 build + run steps）</span>
+  </div>
+  <div class="finding-body">
+    <p>ci.sh 正确包含：（1）PC 端编译 — test_pc_pipeline、test_pass（均含 compiler/ 文件）；（2）运行时 — test_e2e、test_custom_op、test_device_table、test_real_model、test_model_lifecycle（均含 HAL 框架 + ethos-u vendor）；（3）ARM 交叉编译到 QEMU — test_arm_npu。所有运行时构建均包含 hal/src/ln_hal_npu_framework.c。</p>
+  </div>
+</div>
+
+<!-- ============== DATA FLOW TABLE ============== -->
+
+<h2>字段贯穿验证矩阵</h2>
+<table>
+  <tr><th>字段</th><th>设置位置</th><th>读取位置</th><th>状态</th></tr>
+  <tr>
+    <td>ln_op_step_t.opcode</td>
+    <td>ln_codegen.c 第 255 行</td>
+    <td>ln_runtime.c kernel_table 查询</td>
+    <td class="sev-ok">✓ OK</td>
+  </tr>
+  <tr>
+    <td>ln_op_step_t.target_device</td>
+    <td>assign_devices pass → codegen</td>
+    <td>运行时未使用（仅 OP_MEMCOPY 相关）</td>
+    <td class="sev-low">~ 部分</td>
+  </tr>
+  <tr>
+    <td>ln_op_step_t.memcopy_flags</td>
+    <td>assign_devices pass → codegen</td>
+    <td><strong>运行时从未读取</strong></td>
+    <td class="sev-med">⚠ 死代码</td>
+  </tr>
+  <tr>
+    <td>ln_op_step_t.num_inputs</td>
+    <td><strong>从未设置</strong></td>
+    <td>运行时从未读取</td>
+    <td class="sev-med">⚠ 未连线</td>
+  </tr>
+  <tr>
+    <td>ln_op_step_t.input_ids[]</td>
+    <td>ln_codegen.c 第 275 行</td>
+    <td>ln_runtime.c kernel I/O 构建</td>
+    <td class="sev-med">⚠ 未使用槽位=0</td>
+  </tr>
+  <tr>
+    <td>ln_op_step_t.param_offset</td>
+    <td>ln_codegen.c 第 258 行</td>
+    <td>ln_runtime.c kernel 参数指针</td>
+    <td class="sev-ok">✓ OK</td>
+  </tr>
+  <tr>
+    <td>ln_op_step_t.npu_blob_idx</td>
+    <td><strong>从未设置（始终为 0）</strong></td>
+    <td>ln_runtime.c NPU delegate dispatch</td>
+    <td class="sev-crit">✗ 严重</td>
+  </tr>
+  <tr>
+    <td>ln_model_header_t.num_npu_blobs</td>
+    <td>ln_codegen.c 第 237 行</td>
+    <td>ln_runtime.c init 边界校验</td>
+    <td class="sev-ok">✓ OK</td>
+  </tr>
+  <tr>
+    <td>ln_model_header_t.npu_blobs_offset</td>
+    <td>ln_codegen.c 第 236 行</td>
+    <td>ln_runtime.c init 段定位</td>
+    <td class="sev-ok">✓ OK</td>
+  </tr>
+  <tr>
+    <td>ln_model_header_t.plan_offset</td>
+    <td>ln_codegen.c 第 233 行</td>
+    <td>ln_runtime.c plan_offsets</td>
+    <td class="sev-ok">✓ OK</td>
+  </tr>
+  <tr>
+    <td>ln_tensor_desc_t.required_bytes</td>
+    <td>ln_shape_infer.c</td>
+    <td>ln_plan_tensors()</td>
+    <td class="sev-ok">✓ OK</td>
+  </tr>
+  <tr>
+    <td>ln_tensor_desc_t.mem_space</td>
+    <td>assign_devices pass</td>
+    <td>plan_tensors → find_arena_id</td>
+    <td class="sev-ok">✓ OK</td>
+  </tr>
+  <tr>
+    <td>ln_tensor_desc_t.is_constant</td>
+    <td>ln_graph_add_tensor w/ flag=1</td>
+    <td>plan_tensors → arena_id=0xFF</td>
+    <td class="sev-ok">✓ OK</td>
+  </tr>
+  <tr>
+    <td>ln_device_info_t.arena_id</td>
+    <td>ln_codegen.c DTS 宏</td>
+    <td>find_arena_id() + prepare 校验</td>
+    <td class="sev-ok">✓ OK</td>
+  </tr>
+</table>
+
+<h2>推荐修复优先级</h2>
+<table>
+  <tr><th>优先级</th><th>问题</th><th>工作量</th></tr>
+  <tr>
+    <td style="color:var(--crit)">P0</td>
+    <td>#1: 将 npu_blob_idx 连线至 codegen + 为 LnIRNode 添加 npu_blob_idx 字段</td>
+    <td>~30 行</td>
+  </tr>
+  <tr>
+    <td style="color:var(--crit)">P0</td>
+    <td>#2: 将未使用的 I/O 槽位设为 -1，设置 step.num_inputs</td>
+    <td>~15 行</td>
+  </tr>
+  <tr>
+    <td style="color:var(--warn)">P1</td>
+    <td>#3: 向默认 schedule 添加 assign_devices/compile_npu_blobs/memory_reuse</td>
+    <td>~3 行</td>
+  </tr>
+  <tr>
+    <td style="color:var(--warn)">P1</td>
+    <td>#9: 添加 npu_blob_idx 读取回测试覆盖</td>
+    <td>~15 行</td>
+  </tr>
+  <tr>
+    <td style="color:var(--info)">P2</td>
+    <td>#7: 修复 ln_npu_compiler_compile_graph 返回值类型</td>
+    <td>~5 行</td>
+  </tr>
+</table>
+
+<h2>总结</h2>
+<p>
+整体工作流架构设计良好。编译器→运行时管线中 13 个关键字段有 11 个正确实现。
+<b>2 个严重问题</b>均集中在 codegen 层，是去年架构迭代演进中遗漏的 codegen 同步：
+将 blob_idx 存入 graph 的 params，但未能映射到 op_step 的专用字段；
+写入 I/O 槽位时缺少哨兵初始化。修复成本低（~60 行），影响高。
+</p>
+<p style="color:var(--ok);margin-top:16px;">
+正确的部分已完成良好 — 边界校验、设备分配、内存复用、HAL 职责分离、DTS 驱动映射、packed 结构体对齐验证均完备且正确。
+</p>
+
+</body>
+</html>

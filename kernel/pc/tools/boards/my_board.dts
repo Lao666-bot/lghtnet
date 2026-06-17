@@ -1,0 +1,186 @@
+/dts-v1/;
+
+/*
+ * my_board.dts — LightNet 设备树源文件（仿 RK3588/Linux DTS 语法）
+ *
+ * v2.4: 仿 RK3588 NPU 风格描述硬件：
+ *   - reg = MMIO 控制寄存器（非数据内存）
+ *   - memory-region = SRAM 数据内存（phandle 引用）
+ *   - clocks / interrupts / resets = 硬件接口
+ *
+ * 经 dts_parser.py 解析后生成 ln_dts_gen.h 供 PC 编译器和运行时使用。
+ */
+
+/ {
+    model = "lightnet,mcu-board-v2";
+    #address-cells = <1>;
+    #size-cells = <1>;
+
+    /* ============================================================
+     * CPU 子系统
+     * ============================================================ */
+    cpu@0 {
+        compatible = "lightnet,cpu-v1";
+        device_type = "cpu";
+        reg = <0xE000E000 0x1000>;   /* Cortex-M NVIC/SCB 控制寄存器 */
+        memory-region = <&cpu_sram>;
+        status = "okay";
+    };
+
+    /* ============================================================
+     * SRAM 内存池声明（NPU 的 memory-region phandle 目标）
+     * ============================================================ */
+    cpu_sram: sram@20000000 {
+        compatible = "lightnet,sram-v1";
+        device_type = "memory";
+        reg = <0x20000000 0x00040000>;  /* 256KB CPU SRAM */
+        alignment = <4>;
+        status = "okay";
+    };
+
+    npu_sram: sram@30000000 {
+        compatible = "lightnet,sram-v1";
+        device_type = "memory";
+        reg = <0x30000000 0x00080000>;  /* 512KB NPU SRAM */
+        alignment = <64>;
+        status = "okay";
+    };
+
+    npu_sram_v2: sram@50000000 {
+        compatible = "lightnet,sram-v1";
+        device_type = "memory";
+        reg = <0x50000000 0x00100000>;  /* 1MB NPU v2 SRAM */
+        alignment = <128>;
+        status = "okay";
+    };
+
+    /* ============================================================
+     * NPU 加速器 v1（Ethos-U55 风格 — 仿 RK3588 NPU DTS）
+     *
+     * 对比 RK3588:
+     *   compatible → "arm,ethos-u55"
+     *   reg        → MMIO 控制寄存器（仿 RK3588 reg 语义）
+     *   clocks     → 时钟门控 ID
+     *   interrupts → NVIC IRQ 号 + 优先级
+     *   resets     → 复位控制 bit
+     *   memory-region → 数据 SRAM（仿 RK3588 memory-region）
+     * ============================================================ */
+    npu_v1: npu@40001000 {
+        compatible = "arm,ethos-u55";
+        device_type = "npu";
+        reg = <0x40001000 0x1000>;       /* NPU 控制寄存器 MMIO */
+        clocks = <&sysclk 5>;            /* 时钟门控 ID=5 */
+        clock-names = "npu_clk";
+        interrupts = <17 0>;             /* NVIC IRQ#17, priority=0 */
+        interrupt-names = "npu_irq";
+        resets = <&rstctl 3>;            /* 复位控制 bit=3 */
+        reset-names = "npu_rst";
+        dmas = <&dma0 1>;                /* DMA channel 1 */
+        memory-region = <&npu_sram>;     /* → sram@30000000 */
+        npu_caps {
+            macs_per_cycle = <128>;      /* 128 MAC/cycle */
+            arch_version = <1>;          /* NPU 架构版本 */
+        };
+        status = "okay";
+    };
+
+    /* ============================================================
+     * NPU 加速器 v2（升级版）
+     * ============================================================ */
+    npu_v2: npu@40002000 {
+        compatible = "arm,ethos-u65";
+        device_type = "npu";
+        reg = <0x40002000 0x1000>;
+        clocks = <&sysclk 6>;
+        clock-names = "npu_clk";
+        interrupts = <18 0>;
+        interrupt-names = "npu_irq";
+        resets = <&rstctl 4>;
+        reset-names = "npu_rst";
+        dmas = <&dma0 3>;
+        memory-region = <&npu_sram_v2>;
+        npu_caps {
+            macs_per_cycle = <256>;
+            arch_version = <2>;
+        };
+        status = "okay";
+    };
+
+    /* ============================================================
+     * 系统时钟控制器
+     * ============================================================ */
+    sysclk: clock-controller@40000000 {
+        compatible = "lightnet,clock-v1";
+        reg = <0x40000000 0x1000>;
+        #clock-cells = <1>;
+        status = "okay";
+    };
+
+    /* ============================================================
+     * 复位控制器
+     * ============================================================ */
+    rstctl: reset-controller@40004000 {
+        compatible = "lightnet,reset-v1";
+        reg = <0x40004000 0x100>;
+        #reset-cells = <1>;
+        status = "okay";
+    };
+
+    /* ============================================================
+     * DMA 控制器
+     * ============================================================ */
+    dma0: dma-controller@40008000 {
+        compatible = "lightnet,dma-v1";
+        reg = <0x40008000 0x400>;
+        #dma-cells = <1>;
+        dma-channels = <8>;
+        status = "okay";
+    };
+
+    /* ============================================================
+     * 外部 DDR
+     * ============================================================ */
+    ddr@80000000 {
+        compatible = "lightnet,ddr-v1";
+        device_type = "memory";
+        reg = <0x80000000 0x00800000>;  /* 8MB DDR */
+        alignment = <64>;
+        status = "okay";
+    };
+
+    /* ============================================================
+     * Flash — 模型存储
+     * ============================================================ */
+    flash@08000000 {
+        compatible = "lightnet,flash-v1";
+        device_type = "flash";
+        reg = <0x08000000 0x00200000>;  /* 2MB Flash */
+        status = "okay";
+    };
+
+    /* ============================================================
+     * 算子→设备候选映射（按优先级排列）
+     * 默认 fallback 到 cpu@0
+     * ============================================================ */
+    op_caps {
+        conv2d          = <&npu_v1 &npu_v2>;
+        depthwise_conv  = <&npu_v1>;
+        matmul          = <&npu_v2 &npu_v1>;
+        pool2d          = <&npu_v1>;
+        batchnorm       = <&npu_v1 &npu_v2>;
+        fully_connected = <&npu_v1>;
+
+        relu            = <&cpu@0>;
+        sigmoid         = <&cpu@0>;
+        tanh            = <&cpu@0>;
+        softmax         = <&cpu@0>;
+        add             = <&cpu@0>;
+        mul             = <&cpu@0>;
+        concat          = <&cpu@0>;
+        reshape         = <&cpu@0>;
+        transpose       = <&cpu@0>;
+        squeeze         = <&cpu@0>;
+        global_avg_pool = <&cpu@0>;
+        memcopy         = <&cpu@0>;
+    };
+};
